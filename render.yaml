@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: nse-pulse-ai
+    runtime: node
+    plan: free
+    buildCommand: npm install --prefix server && npm install --prefix client && npm run build --prefix client && npm run build --prefix server
+    startCommand: npm run start --prefix server
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: MARKET_DATA_PROVIDER
+        value: tri_source

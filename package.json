@@ -1,0 +1,15 @@
+{
+  "name": "nse-stock-intelligence",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-Powered NSE Stock Market Analyst – BUY / SELL / HOLD Decision System",
+  "scripts": {
+    "dev": "concurrently \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server run start",
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
