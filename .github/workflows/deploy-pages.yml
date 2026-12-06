@@ -1,0 +1,59 @@
+name: Deploy NSE Pulse AI to GitHub Pages
+
+on:
+  push:
+    branches: ['main']
+  workflow_dispatch:
+  schedule:
+    # Refresh NSE EOD data Mon-Fri at 10:30 UTC (4:00 PM IST, right after NSE close)
+    - cron: '30 10 * * 1-5'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages'
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install backend & frontend dependencies
+        run: |
+          npm install --prefix server
+          npm install --prefix client
+
+      - name: Generate live NSE static API snapshot (Google Finance + Groww + Screener + Moneycontrol)
+        run: npm --prefix server exec -- tsx src/scripts/generateStaticApi.ts
+
+      - name: Build React dashboard for GitHub Pages
+        env:
+          VITE_STATIC_MODE: 'true'
+          VITE_BASE_PATH: '/Stock-Analysis/'
+        run: npm --prefix client run build
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: 'client/dist'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

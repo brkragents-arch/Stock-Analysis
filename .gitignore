@@ -7,6 +7,7 @@ client/node_modules/
 dist/
 server/dist/
 client/dist/
+client/public/static-api/
 
 # Environment & local secrets
 .env
