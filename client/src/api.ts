@@ -49,6 +49,256 @@ function writeLS<T>(key: string, value: T): void {
   }
 }
 
+async function searchMoneycontrolLive(query: string): Promise<StockSuggestion[]> {
+  try {
+    const url = `https://www.moneycontrol.com/mccode/common/autosuggestion_solr.php?classic=true&query=${encodeURIComponent(
+      query
+    )}&type=1&format=json`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const list: any[] = await res.json();
+    if (!Array.isArray(list)) return [];
+    const out: StockSuggestion[] = [];
+    const seen = new Set<string>();
+    for (const item of list) {
+      const disp = String(item?.pdt_dis_nm || '');
+      const m = disp.match(/<span>[^,]+,\s*([A-Z0-9&-]+)\s*,/i);
+      const sym = m ? m[1].trim().toUpperCase() : '';
+      if (!sym || /^\d+$/.test(sym) || seen.has(sym)) continue;
+      seen.add(sym);
+      out.push({
+        symbol: sym,
+        name: String(item.stock_name || item.name || sym).trim(),
+        sector: 'NSE Equity',
+        marketCapCategory: 'Moneycontrol',
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchMoneycontrolLiveReport(symbol: string, strategy: TradingStrategy): Promise<StockAnalysisReport | null> {
+  const clean = symbol.trim().toUpperCase().replace(/\.NS$/i, '');
+  try {
+    const sugUrl = `https://www.moneycontrol.com/mccode/common/autosuggestion_solr.php?classic=true&query=${encodeURIComponent(
+      clean
+    )}&type=1&format=json`;
+    const sugRes = await fetch(sugUrl);
+    if (!sugRes.ok) return null;
+    const list: any[] = await sugRes.json();
+    if (!Array.isArray(list) || list.length === 0) return null;
+    const exact =
+      list.find((item) => String(item?.pdt_dis_nm || '').toUpperCase().includes(`, ${clean},`)) || list[0];
+    if (!exact?.sc_id) return null;
+
+    const pRes = await fetch(`https://priceapi.moneycontrol.com/pricefeed/nse/equitycash/${encodeURIComponent(exact.sc_id)}`);
+    if (!pRes.ok) return null;
+    const json: any = await pRes.json();
+    const d = json?.data;
+    if (!d) return null;
+
+    const num = (v: any): number | null => {
+      const n = Number(v);
+      return Number.isFinite(n) && v !== '' && v !== null && v !== undefined ? Math.round(n * 100) / 100 : null;
+    };
+
+    const price = num(d.pricecurrent);
+    if (price === null) return null;
+    const prevClose = num(d.priceprevclose);
+    const change = num(d.pricechange);
+    const changePct = num(d.pricepercentchange);
+    const high52 = num(d['52H']);
+    const low52 = num(d['52L']);
+    const pe = num(d.PECONS) ?? num(d.PE);
+    const indPe = num(d.IND_PE);
+    const pb = num(d.PBCONS) ?? num(d.PB);
+    const mcapCr = num(d.MKTCAP);
+    const vol = num(d.VOL);
+    const qtyDel = num(d.QtyDeliverable);
+    const delPct = vol && vol > 0 && qtyDel && qtyDel > 0 ? Math.round((qtyDel / vol) * 10000) / 100 : num(d.AvgDelVolPer_5day);
+    const ret1M = num(d.cl1mPerChange);
+    const ret1Y = num(d.cl1yPerChange);
+    const sector = String(d.main_sector || d.SC_SUBSEC || 'NSE Equity').trim();
+    const capCategory = mcapCr !== null ? (mcapCr >= 20000 ? 'Large Cap' : mcapCr >= 5000 ? 'Mid Cap' : 'Small Cap') : 'Mid Cap';
+
+    // Score from live Moneycontrol momentum, 52W position, valuation vs Industry P/E & delivery %
+    let techScore = 50;
+    if (ret1M !== null) techScore += ret1M > 5 ? 15 : ret1M > 0 ? 7 : ret1M < -8 ? -15 : -6;
+    if (ret1Y !== null) techScore += ret1Y > 20 ? 12 : ret1Y > 0 ? 5 : -10;
+    if (delPct !== null && delPct >= 55 && (changePct ?? 0) >= 0) techScore += 6;
+    techScore = Math.max(10, Math.min(95, Math.round(techScore)));
+
+    let valScore = 55;
+    if (pe !== null && indPe !== null && pe > 0 && indPe > 0) {
+      const ratio = pe / indPe;
+      valScore = ratio <= 0.8 ? 80 : ratio <= 1.1 ? 65 : ratio <= 1.4 ? 48 : 32;
+    }
+
+    const fundScore = pe !== null && pe > 0 ? 60 : 40;
+    const sentScore = 50;
+    const riskScore = capCategory === 'Large Cap' ? 75 : capCategory === 'Mid Cap' ? 62 : 48;
+    const aiScore = Math.round(techScore * 0.3 + fundScore * 0.25 + valScore * 0.15 + sentScore * 0.15 + riskScore * 0.15);
+    const rec =
+      aiScore >= 80
+        ? 'STRONG BUY'
+        : aiScore >= 65
+        ? 'BUY'
+        : aiScore >= 45
+        ? 'HOLD / WAIT'
+        : aiScore >= 30
+        ? 'SELL / REDUCE'
+        : 'STRONG SELL';
+
+    const sl = Math.round(price * 0.94 * 100) / 100;
+    const t1 = Math.round(price * 1.11 * 100) / 100;
+    const t2 = Math.round(price * 1.2 * 100) / 100;
+
+    const evalObj: StockAnalysisReport['activeStrategy'] = {
+      strategy,
+      timeframeLabel:
+        strategy === 'intraday'
+          ? 'Intraday (Moneycontrol Live)'
+          : strategy === 'long_term'
+          ? 'Long-Term (Moneycontrol Live)'
+          : 'Swing Trading (Moneycontrol Live)',
+      holdingPeriod: strategy === 'intraday' ? 'Same session' : strategy === 'long_term' ? '1 – 5+ years' : '2 – 20 trading days',
+      recommendation: rec,
+      aiScore,
+      confidenceScore: 68,
+      scoreBreakdown: { technical: techScore, fundamental: fundScore, valuation: valScore, sentiment: sentScore, risk: riskScore },
+      sellContext: rec === 'SELL / REDUCE' || rec === 'STRONG SELL' ? 'Exit / reduce signal for existing holdings.' : null,
+      riskPlan: {
+        capital: 100000,
+        riskPercent: 1,
+        maxMonetaryRisk: 1000,
+        direction: aiScore >= 60 ? 'LONG' : aiScore <= 42 ? 'SHORT' : 'NONE',
+        entryPrice: price,
+        entryRange: `₹${(price * 0.995).toFixed(2)} – ₹${(price * 1.005).toFixed(2)}`,
+        stopLoss: sl,
+        target1: t1,
+        target2: t2,
+        riskPerShare: Math.round((price - sl) * 100) / 100,
+        rewardToTarget1: Math.round((t1 - price) * 100) / 100,
+        riskRewardRatio: 1.83,
+        atr14: null,
+        atrPercent: null,
+        suggestedQuantity: Math.floor(1000 / Math.max(1, price - sl)),
+        maxCapitalExposure: Math.round(Math.floor(1000 / Math.max(1, price - sl)) * price),
+        estimatedCharges: 45,
+        riskCategory: capCategory === 'Large Cap' ? 'Low' : capCategory === 'Mid Cap' ? 'Moderate' : 'High',
+        riskScore,
+        isAttractiveRR: true,
+        notes: ['Live quote, Delivery %, 52W High/Low, and Industry P/E fetched directly from Moneycontrol.com.'],
+      },
+      conclusion: {
+        summary: `${clean} live Moneycontrol.com snapshot at ₹${price.toFixed(2)} (${changePct ?? 0}%). AI Score: ${aiScore}/100 (${rec}).`,
+        bullishFactors: [
+          ...(ret1Y !== null && ret1Y > 0 ? [`1-Year return of +${ret1Y}%`] : []),
+          ...(delPct !== null ? [`NSE Delivery Volume: ${delPct}% (Moneycontrol)`] : []),
+          ...(pe !== null && indPe !== null && pe < indPe ? [`P/E (${pe}x) below Industry P/E (${indPe}x)`] : []),
+        ],
+        bearishFactors: [
+          ...(ret1M !== null && ret1M < 0 ? [`1-Month momentum negative (${ret1M}%)`] : []),
+          ...(pe !== null && indPe !== null && pe > indPe * 1.25 ? [`Trading at premium P/E (${pe}x vs Industry ${indPe}x)`] : []),
+        ],
+        majorRisks: ['Full OHLCV indicator series (EMA/RSI/MACD charts) available on bundled 40 NIFTY leaders or local Node server.'],
+        bestEntryConditions: [`Monitor price acceptance near ₹${price.toFixed(2)} with volume confirmation.`],
+        exitConditions: [`Stop-loss reference at ₹${sl}, Target 1 at ₹${t1}.`],
+        invalidationConditions: [`Close below ₹${sl} invalidates bullish bias.`],
+      },
+    };
+
+    return {
+      meta: {
+        symbol: clean,
+        yahooSymbol: `${clean}.NS`,
+        name: String(d.SC_FULLNM || exact.stock_name || clean),
+        sector,
+        indexMembership: [],
+        marketCapCategory: capCategory,
+        isFnO: false,
+      },
+      quote: {
+        symbol: clean,
+        name: String(d.SC_FULLNM || exact.stock_name || clean),
+        price,
+        previousClose: prevClose,
+        open: num(d.OPN),
+        dayHigh: num(d.HP),
+        dayLow: num(d.LP),
+        change,
+        changePercent: changePct,
+        volume: vol,
+        avgVolume3M: num(d.DVolAvg20),
+        marketCap: mcapCr ? mcapCr * 1e7 : null,
+        fiftyTwoWeekHigh: high52,
+        fiftyTwoWeekLow: low52,
+        peRatio: pe,
+        pbRatio: pb,
+        eps: num(d.CEPS),
+        marketState: null,
+        marketTime: d.lastupd || new Date().toISOString(),
+      },
+      marketEnvironmentRegime: 'Sideways',
+      technical: {
+        trend: {
+          sma20: null, sma50: null, sma100: null, sma200: null, ema9: null, ema20: null, ema50: null, ema200: null,
+          supertrend: { value: null, direction: 'Unavailable' },
+          adx: { adx: null, plusDI: null, minusDI: null, trendStrength: 'Unavailable' },
+          structure: 'Insufficient data',
+          overallTrend: ret1M !== null ? (ret1M > 4 ? 'Uptrend' : ret1M < -4 ? 'Downtrend' : 'Sideways') : 'Unavailable',
+        },
+        momentum: {
+          rsi14: null, rsiSignal: 'Unavailable',
+          macd: { macdLine: null, signalLine: null, histogram: null, crossover: 'Unavailable' },
+          stochastic: { k: null, d: null }, roc12: ret1M,
+        },
+        volume: {
+          vwap: null, obv: null, obvTrend: 'Unavailable', relativeVolume: null,
+          deliveryVolumePct: delPct,
+          deliveryVolumeNote: delPct !== null ? `Moneycontrol NSE Delivery: ${delPct}%` : 'Unavailable',
+          adLineTrend: 'Unavailable',
+          volumeTrendLabel: vol ? `Vol: ${vol.toLocaleString('en-IN')}` : 'Unavailable',
+        },
+        priceAction: {
+          support1: low52, support2: null, resistance1: high52, resistance2: null,
+          breakoutStatus: 'Range Bound', candlestickPatterns: [], gapAnalysis: { type: 'No Gap', percent: 0 },
+          fibonacci: { swingHigh: high52, swingLow: low52, fib382: null, fib500: null, fib618: null },
+          atr14: null, atrPercent: null,
+        },
+        bullishSignals: [], bearishSignals: [], neutralSignals: [], score: techScore, chartSeries: [],
+      },
+      fundamental: {
+        classification: pe && pe > 0 ? 'Average fundamentals' : 'Insufficient data',
+        revenueGrowthYoY: null, revenueCagr3Y: null, netProfitGrowthYoY: null, epsGrowth: null,
+        peRatio: pe, sectorAveragePe: indPe, pbRatio: pb, pegRatio: null, roe: null, roce: null,
+        ebitdaMargin: null, operatingMargin: null, debtToEquity: null, freeCashFlow: null, operatingCashFlow: null,
+        interestCoverage: null, promoterHoldingPct: null, institutionalHoldingPct: null, promoterPledgePct: null,
+        quarterlyRevenueGrowth: null, quarterlyEarningsGrowth: null, dividendYield: num(d.DIVPR),
+        marketCapCr: mcapCr, fundamentalScore: fundScore, valuationScore: valScore,
+        strengths: [], concerns: [], missingFields: ['Full OHLCV chart & Screener ratios (run local server for complete statements)'],
+      },
+      sentiment: { score: 50, label: 'Neutral', bullishCount: 0, bearishCount: 0, neutralCount: 0, articles: [], summary: 'Live Moneycontrol.com quote loaded directly in browser.' },
+      activeStrategy: evalObj,
+      strategies: { intraday: evalObj, swing: evalObj, long_term: evalObj },
+      provenance: {
+        source: 'Moneycontrol.com (Live Browser Feed)',
+        provider: 'Moneycontrol.com Direct API',
+        isDelayed: false,
+        delayNotice: 'Fetched live in browser from Moneycontrol.com NSE equitycash feed.',
+        fetchedAt: new Date().toISOString(),
+        marketTimestamp: d.lastupd || new Date().toISOString(),
+        missingMetrics: ['OHLCV Indicator Charts (use local backend for full technical charts on non-bundled stocks)'],
+        corporateActionNote: 'Live quote, 52W High/Low, Industry P/E & Delivery % from Moneycontrol.com.',
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchStaticStock(symbol: string, strategy: TradingStrategy): Promise<StockAnalysisReport> {
   const clean = symbol.trim().toUpperCase().replace(/\.NS$/i, '');
   try {
@@ -58,9 +308,10 @@ async function fetchStaticStock(symbol: string, strategy: TradingStrategy): Prom
       activeStrategy: report.strategies[strategy] || report.activeStrategy,
     };
   } catch {
-    throw new Error(
-      `Stock "${clean}" is not in the pre-generated GitHub Pages snapshot (40 NIFTY/Midcap leaders). Run locally with "npm run dev" to analyze arbitrary NSE tickers live.`
-    );
+    // Live Moneycontrol.com browser fallback for ANY NSE stock outside the 40 bundled leaders!
+    const liveMc = await fetchMoneycontrolLiveReport(clean, strategy);
+    if (liveMc) return liveMc;
+    throw new Error(`Could not load "${clean}" from bundled snapshot or Moneycontrol.com.`);
   }
 }
 
@@ -225,18 +476,30 @@ export const api = {
 
   searchStocks: async (q: string) => {
     if (IS_STATIC_MODE) {
-      const uni = await fetchJson<{ count: number; stocks: StockSuggestion[] }>(`${STATIC_BASE}/universe.json`);
+      const [uni, mcLive] = await Promise.all([
+        fetchJson<{ count: number; stocks: StockSuggestion[] }>(`${STATIC_BASE}/universe.json`).catch(() => ({
+          count: 0,
+          stocks: [],
+        })),
+        q.trim() ? searchMoneycontrolLive(q.trim()) : Promise.resolve([]),
+      ]);
       const lower = q.trim().toLowerCase();
-      const results = lower
-        ? uni.stocks
-            .filter(
-              (s) =>
-                s.symbol.toLowerCase().includes(lower) ||
-                s.name.toLowerCase().includes(lower) ||
-                s.sector.toLowerCase().includes(lower)
-            )
-            .slice(0, 10)
+      const local = lower
+        ? uni.stocks.filter(
+            (s) =>
+              s.symbol.toLowerCase().includes(lower) ||
+              s.name.toLowerCase().includes(lower) ||
+              s.sector.toLowerCase().includes(lower)
+          )
         : uni.stocks.slice(0, 10);
+      const seen = new Set<string>();
+      const results = [...local, ...mcLive]
+        .filter((item) => {
+          if (seen.has(item.symbol)) return false;
+          seen.add(item.symbol);
+          return true;
+        })
+        .slice(0, 12);
       return { results };
     }
     return fetchJson<{ results: StockSuggestion[] }>(`/api/search?q=${encodeURIComponent(q)}`);

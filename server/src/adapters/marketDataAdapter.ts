@@ -489,11 +489,39 @@ export class TriSourceIndianMarketAdapter implements MarketDataAdapter {
         }
       }
     } else {
-      // NSE Equities: Primary = Groww.in (full OHLCV + 52W high/low), Fallback = Google Finance
+      // NSE Equities: Primary = Groww.in (full OHLCV + 52W high/low), Fallback = Google Finance -> Moneycontrol.com
       const nseSym = cleanNseSymbol(symbolOrYahoo);
       snapshot = await this.fetchGrowwQuote(nseSym);
       if (!snapshot) {
         snapshot = await this.fetchGoogleFinanceQuote(symbolOrYahoo);
+      }
+      if (!snapshot) {
+        const mc = await this.getMoneycontrolData(nseSym);
+        if (mc && mc.price !== null) {
+          snapshot = {
+            symbol: nseSym,
+            yahooSymbol: `${nseSym}.NS`,
+            name: nseSym,
+            price: mc.price,
+            previousClose: null,
+            open: null,
+            dayHigh: null,
+            dayLow: null,
+            change: null,
+            changePercent: null,
+            volume: null,
+            avgVolume3M: mc.avgVolume20D,
+            marketCap: mc.marketCapCr ? mc.marketCapCr * 1e7 : null,
+            fiftyTwoWeekHigh: mc.fiftyTwoWeekHigh,
+            fiftyTwoWeekLow: mc.fiftyTwoWeekLow,
+            peRatio: mc.peConsolidated,
+            pbRatio: mc.pbConsolidated,
+            eps: mc.epsConsolidated,
+            marketState: null,
+            marketTime: new Date().toISOString(),
+            currency: 'INR',
+          };
+        }
       }
     }
 
@@ -699,7 +727,36 @@ export class TriSourceIndianMarketAdapter implements MarketDataAdapter {
       // fallback to Groww below
     }
 
-    // 2. Fallback / supplement: Groww.in NSE Stock Search API
+    // 2. Supplement with Moneycontrol.com Autosuggestion API
+    try {
+      const mcUrl = `https://www.moneycontrol.com/mccode/common/autosuggestion_solr.php?classic=true&query=${encodeURIComponent(
+        query
+      )}&type=1&format=json`;
+      const mcRes = await fetch(mcUrl, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(5000) });
+      if (mcRes.ok) {
+        const mcList: any[] = await mcRes.json();
+        if (Array.isArray(mcList)) {
+          for (const item of mcList) {
+            const disp = String(item?.pdt_dis_nm || '');
+            // Format: "Company Name&nbsp;<span>INE..., SYMBOL, 500325</span>"
+            const parts = disp.match(/<span>[^,]+,\s*([A-Z0-9&-]+)\s*,/i);
+            const sym = parts ? parts[1].trim().toUpperCase() : '';
+            if (!sym || /^\d+$/.test(sym) || seen.has(sym)) continue;
+            seen.add(sym);
+            results.push({
+              symbol: sym,
+              name: String(item.stock_name || item.name || sym).trim(),
+              sector: 'NSE Equity',
+              marketCapCategory: 'Moneycontrol',
+            });
+          }
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+
+    // 3. Fallback / supplement: Groww.in NSE Stock Search API
     if (results.length < 5) {
       try {
         const url = `https://groww.in/v1/api/search/v1/entity?q=${encodeURIComponent(
