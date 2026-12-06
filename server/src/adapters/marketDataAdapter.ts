@@ -670,34 +670,66 @@ export class TriSourceIndianMarketAdapter implements MarketDataAdapter {
     const cached = appCache.get<SearchSuggestion[]>(cacheKey);
     if (cached) return cached;
 
-    // Primary: Groww.in NSE Stock Search API
     const results: SearchSuggestion[] = [];
+    const seen = new Set<string>();
+
+    // 1. Primary: Screener.in Company Search API
     try {
-      const url = `https://groww.in/v1/api/search/v1/entity?q=${encodeURIComponent(
-        query
-      )}&page=0&size=10&entity_type=stocks`;
+      const url = `https://www.screener.in/api/company/search/?q=${encodeURIComponent(query)}`;
       const res = await fetch(url, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(5000) });
       if (res.ok) {
-        const json: any = await res.json();
-        for (const item of json?.content || []) {
-          const sym = String(item?.nse_scrip_code || '').trim().toUpperCase();
-          if (!sym) continue;
-          results.push({
-            symbol: sym,
-            name: item.title || item.company_short_name || sym,
-            sector: item.fo_enabled ? 'NSE F&O' : 'NSE Equity',
-            marketCapCategory: 'Groww NSE',
-          });
+        const list: any[] = await res.json();
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            const m = String(item?.url || '').match(/\/company\/([^/]+)\//i);
+            const sym = m ? m[1].trim().toUpperCase() : '';
+            // Skip numeric BSE-only scrip codes so only valid NSE tickers appear
+            if (!sym || /^\d+$/.test(sym) || seen.has(sym)) continue;
+            seen.add(sym);
+            results.push({
+              symbol: sym,
+              name: String(item.name || sym).trim(),
+              sector: 'NSE Equity',
+              marketCapCategory: 'Screener.in',
+            });
+          }
         }
       }
     } catch {
-      // non-fatal
+      // fallback to Groww below
     }
 
-    if (results.length > 0) {
-      appCache.set(cacheKey, results, 120);
+    // 2. Fallback / supplement: Groww.in NSE Stock Search API
+    if (results.length < 5) {
+      try {
+        const url = `https://groww.in/v1/api/search/v1/entity?q=${encodeURIComponent(
+          query
+        )}&page=0&size=8&entity_type=stocks`;
+        const res = await fetch(url, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(5000) });
+        if (res.ok) {
+          const json: any = await res.json();
+          for (const item of json?.content || []) {
+            const sym = String(item?.nse_scrip_code || '').trim().toUpperCase();
+            if (!sym || seen.has(sym)) continue;
+            seen.add(sym);
+            results.push({
+              symbol: sym,
+              name: item.title || item.company_short_name || sym,
+              sector: item.fo_enabled ? 'NSE F&O' : 'NSE Equity',
+              marketCapCategory: 'Groww NSE',
+            });
+          }
+        }
+      } catch {
+        // non-fatal
+      }
     }
-    return results;
+
+    const sliced = results.slice(0, 12);
+    if (sliced.length > 0) {
+      appCache.set(cacheKey, sliced, 120);
+    }
+    return sliced;
   }
 
   async getNews(symbol: string, companyName: string): Promise<RawNewsArticle[]> {
