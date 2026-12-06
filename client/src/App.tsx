@@ -277,7 +277,7 @@ export function App() {
               AI
             </div>
             <div>
-              <h1 className="text-sm font-bold tracking-tight text-white">NSE Pulse AI</h1>
+              <h1 className="text-sm font-bold tracking-tight text-white">Stock Pulse AI</h1>
               <p className="text-[11px] text-slate-400">BUY / SELL / HOLD Decision System</p>
             </div>
           </div>

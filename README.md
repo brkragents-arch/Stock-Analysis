@@ -1,4 +1,4 @@
-# NSE Pulse AI — AI-Powered NSE Stock Market Analyst & Decision System
+# Stock Pulse AI — AI-Powered NSE Stock Market Analyst & Decision System
 
 An end-to-end National Stock Exchange of India (NSE) stock research, technical/fundamental analysis, opportunity scanner, risk management, and walk-forward backtesting platform.
 
