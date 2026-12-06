@@ -3,6 +3,7 @@ import { GitCompare, Plus, X } from 'lucide-react';
 import { api } from '../api';
 import { StockAnalysisReport, TradingStrategy } from '../types';
 import { fmtInr, fmtPct, RecommendationBadge, RiskBadge } from './Badge';
+import { StockAutocompleteInput } from './StockAutocompleteInput';
 
 interface Props {
   initialSymbols: string[];
@@ -68,11 +69,11 @@ export const CompareView: React.FC<Props> = ({ initialSymbols, strategy, onSelec
           </p>
         </div>
         <form onSubmit={addSymbol} className="flex items-center gap-2">
-          <input
+          <StockAutocompleteInput
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={setInput}
             placeholder="Add NSE symbol (e.g. INFY)"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500"
+            className="w-52"
           />
           <button
             type="submit"

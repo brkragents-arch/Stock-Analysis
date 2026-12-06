@@ -4,6 +4,7 @@ import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, X
 import { api } from '../api';
 import { BacktestResult } from '../types';
 import { fmtInr, fmtPct } from './Badge';
+import { StockAutocompleteInput } from './StockAutocompleteInput';
 
 interface Props {
   defaultSymbol: string;
@@ -53,14 +54,14 @@ export const BacktestView: React.FC<Props> = ({ defaultSymbol }) => {
         </p>
 
         <form onSubmit={handleRun} className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7 text-xs">
-          <label className="space-y-1">
+          <div className="space-y-1">
             <span className="text-slate-400">NSE Symbol</span>
-            <input
+            <StockAutocompleteInput
               value={symbol}
-              onChange={(e) => setSymbol(e.target.value.toUpperCase())}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+              onChange={setSymbol}
+              placeholder="e.g. RELIANCE"
             />
-          </label>
+          </div>
           <label className="space-y-1">
             <span className="text-slate-400">Period (Years)</span>
             <select

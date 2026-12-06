@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Filter, RefreshCw, Search } from 'lucide-react';
 import { MarketCapCategory, RecommendationType, RiskCategory, ScannerEntry, ScannerResponse, TradingStrategy } from '../types';
 import { fmtInr, fmtPct, RecommendationBadge, RiskBadge } from './Badge';
+import { StockAutocompleteInput } from './StockAutocompleteInput';
 
 interface Props {
   data: ScannerResponse | null;
@@ -188,15 +189,11 @@ export const ScannerView: React.FC<Props> = ({
 
       {/* Global Filters (Section 12) */}
       <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-800 bg-slate-900/50 p-3 sm:grid-cols-3 lg:grid-cols-6">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-500" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter NSE symbol..."
-            className="w-full rounded-lg border border-slate-800 bg-slate-950 pl-8 pr-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500"
-          />
-        </div>
+        <StockAutocompleteInput
+          value={search}
+          onChange={setSearch}
+          placeholder="Filter NSE symbol..."
+        />
         <select
           value={sectorFilter}
           onChange={(e) => setSectorFilter(e.target.value)}
