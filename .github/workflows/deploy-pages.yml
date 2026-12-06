@@ -4,9 +4,6 @@ on:
   push:
     branches: ['main']
   workflow_dispatch:
-  schedule:
-    # Refresh NSE EOD data Mon-Fri at 10:30 UTC (4:00 PM IST, right after NSE close)
-    - cron: '30 10 * * 1-5'
 
 permissions:
   contents: read
@@ -32,13 +29,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install backend & frontend dependencies
-        run: |
-          npm install --prefix server
-          npm install --prefix client
-
-      - name: Generate live NSE static API snapshot (Google Finance + Groww + Screener + Moneycontrol)
-        run: npm --prefix server exec -- tsx src/scripts/generateStaticApi.ts
+      - name: Install frontend dependencies
+        run: npm install --prefix client
 
       - name: Build React dashboard for GitHub Pages
         env:
@@ -48,6 +40,8 @@ jobs:
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
